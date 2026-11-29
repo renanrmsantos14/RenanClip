@@ -216,6 +216,7 @@ fn free_port() -> u16 {
 }
 
 /// Interface simulada: um "tailscale" falso que anuncia 127.0.0.1 como nó online da tailnet.
+#[cfg(unix)]
 fn fake_tailscale(dir: &std::path::Path, json: &str) -> String {
     use std::os::unix::fs::PermissionsExt;
     std::fs::create_dir_all(dir).unwrap();
@@ -225,6 +226,7 @@ fn fake_tailscale(dir: &std::path::Path, json: &str) -> String {
     p.to_string_lossy().into_owned()
 }
 
+#[cfg(unix)]
 #[test]
 fn tailnet_acha_o_par_quando_a_lan_falha_e_cifra_continua_propria() {
     let port = free_port();

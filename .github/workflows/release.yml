@@ -81,7 +81,8 @@ jobs:
         with: { ref: "${{ needs.bump.outputs.sha }}" }
       - uses: actions/setup-java@v4
         with: { distribution: temurin, java-version: 17 }
-      - uses: android-actions/setup-android@v3
+      - name: Aceitar licenças do SDK Android (o SDK já vem na imagem do runner)
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null || true
       - name: Conferir que o código do Android está nesta branch
         run: |
           test -d android || { echo "Sem pasta android/ nesta branch: faça o merge do PR do Android antes ou desmarque a opção android" >&2; exit 1; }
