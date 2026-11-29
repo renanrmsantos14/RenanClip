@@ -1,6 +1,6 @@
 {
   "name": "renanclip",
-  "version": "0.0.2",
+  "version": "0.0.3",
   "private": true,
   "description": "Área de transferência compartilhada entre PCs e Android (RenanClip)",
   "packageManager": "pnpm@10.0.0",
