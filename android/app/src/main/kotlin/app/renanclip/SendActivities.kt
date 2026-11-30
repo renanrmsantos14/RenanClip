@@ -10,9 +10,9 @@ import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
 import app.renanclip.core.LocalCopy
 
-/** Envia um conteúdo (já lido) e avisa o resultado; reconecta se o serviço acabou de subir. */
+/** Envia um conteúdo (já lido) e devolve o resultado; reconecta se o serviço acabou de subir. */
 internal object Sender {
-    fun send(ctx: Context, copies: List<LocalCopy>, errors: List<String>) {
+    fun send(ctx: Context, copies: List<LocalCopy>, errors: List<String>): SendResult {
         val e = Rc.ensure(ctx)
         ClipService.start(ctx)
         var sent = 0
@@ -25,21 +25,23 @@ internal object Sender {
             if (e.onlineCount() > 0) ids.forEach { e.touch(it) }
         }
         val n = e.onlineCount()
-        val msg = when {
-            sent > 0 && n > 0 -> "Enviado para $n aparelho${if (n > 1) "s" else ""}."
-            sent > 0 -> "Salvo no histórico; vai quando houver aparelho conectado."
-            errors.isNotEmpty() -> errors.first()
-            else -> "Nada para enviar (sincronização pausada ou conteúdo ignorado)."
+        return when {
+            sent > 0 && n > 0 -> SendResult(Outcome.SENT, "Enviado", "Para $n aparelho${if (n > 1) "s" else ""}")
+            sent > 0 -> SendResult(Outcome.SAVED, "Salvo no histórico", "Vai quando houver aparelho conectado")
+            errors.isNotEmpty() -> SendResult(Outcome.ERROR, "Não enviado", errors.first())
+            else -> SendResult(Outcome.ERROR, "Nada para enviar", "Sincronização pausada ou conteúdo ignorado")
         }
-        Rc.toast(ctx, msg)
     }
 }
 
 /** Activity transparente do tile: lê o clipboard em primeiro plano (Android 10+ só permite assim). */
 class SendClipboardActivity : Activity() {
     private var done = false
+    private lateinit var card: FeedbackCard
 
-    override fun onCreate(b: Bundle?) { super.onCreate(b); Rc.ensure(this) }
+    override fun onCreate(b: Bundle?) { super.onCreate(b); Rc.ensure(this); card = FeedbackCard(this) }
+
+    override fun onDestroy() { card.destroy(); super.onDestroy() }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
@@ -50,17 +52,21 @@ class SendClipboardActivity : Activity() {
         Thread {
             val cap = Rc.engine.settings().maxBlobMb * 1024 * 1024
             val r = Intake.fromClip(ctx, clip, cap)
-            Sender.send(ctx, listOfNotNull(r.copy), listOfNotNull(r.error))
+            card.finish(Sender.send(ctx, listOfNotNull(r.copy), listOfNotNull(r.error)))
         }.start()
-        finish()
     }
 }
 
 /** Alvo do "Compartilhar" do sistema: texto, imagens e arquivos pequenos. */
 class ShareActivity : Activity() {
+    private lateinit var card: FeedbackCard
+
+    override fun onDestroy() { card.destroy(); super.onDestroy() }
+
     override fun onCreate(b: Bundle?) {
         super.onCreate(b)
         Rc.ensure(this)
+        card = FeedbackCard(this)
         val ctx = applicationContext
         val i = intent
         val uris = ArrayList<Uri>()
@@ -77,9 +83,8 @@ class ShareActivity : Activity() {
             if (!text.isNullOrBlank() && uris.isEmpty()) copies.add(LocalCopy.text(text))
             for (u in uris) { val r = Intake.fromUri(ctx, u, mime, cap); r.copy?.let { copies.add(it) }; r.error?.let { errors.add(it) } }
             if (copies.isEmpty() && errors.isEmpty()) errors.add("Nada para enviar.")
-            Sender.send(ctx, copies, errors)
+            card.finish(Sender.send(ctx, copies, errors))
         }.start()
-        finish()
     }
 }
 
