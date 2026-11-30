@@ -36,5 +36,8 @@ Estados ✓ (Enviado) e ✕ (Não enviado) só ocorrem com aparelho pareado ou e
 ## 4. Tile
 Adicionar o tile "Enviar área de transferência" exige edição manual do painel; sem isso, valide só o Compartilhar e diga que o tile não foi provado.
 
+## 5. Atualização pelo GitHub (faixa "Nova versão")
+Para a faixa aparecer, compile com `version.json` uma versão abaixo do último release (ex.: 0.0.6) e reverta o arquivo logo depois. Ao abrir o app: "Nova versão vX · Atualizar". Libere a instalação com `adb shell appops set app.renanclip REQUEST_INSTALL_PACKAGES allow`, toque em Atualizar: "Baixando vX · N%", o APK fica em `cache/clip/update` (`adb shell run-as app.renanclip ls cache/clip/update`) e abre o instalador ("Do you want to update this app?"). Não confirme: o APK de release tem outra assinatura que o debug e falha. Se aparecer "System UI isn't responding" (emulador lento), toque em Wait e repita.
+
 ## Não provado no emulador
-Serviço em segundo plano sob Doze/economia de bateria, pareamento real, tile no aparelho do usuário.
+Serviço em segundo plano sob Doze/economia de bateria, pareamento real, tile no aparelho do usuário, instalação real da atualização (exige APK com a mesma assinatura).

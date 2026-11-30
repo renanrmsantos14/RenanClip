@@ -35,6 +35,10 @@ class MainActivity : Activity() {
     private lateinit var status: TextView
     private lateinit var search: EditText
     private val tabs = ArrayList<TextView>()
+    private lateinit var upd: LinearLayout
+    private lateinit var updText: TextView
+    private lateinit var updBtn: TextView
+    private var downloading = false
     private var kind: String? = null
     private var items: List<Item> = emptyList()
     private var names: Map<String, String> = emptyMap()
@@ -59,6 +63,7 @@ class MainActivity : Activity() {
         head.addView(Ui.button(this, p, "Aparelhos") { startActivity(Intent(this, PeersActivity::class.java)) }.apply { (layoutParams as? LinearLayout.LayoutParams)?.leftMargin = Ui.dp(context, 8) })
         head.addView(Ui.button(this, p, "Ajustes") { startActivity(Intent(this, SettingsActivity::class.java)) })
         content.addView(head)
+        content.addView(updateBanner(), LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT).apply { setMargins(Ui.dp(this@MainActivity, 16), 0, Ui.dp(this@MainActivity, 16), Ui.dp(this@MainActivity, 10)) })
 
         search = EditText(this).apply {
             hint = "Buscar (sem acento)"; setHintTextColor(p.sub); setTextColor(p.text); setSingleLine(); inputType = InputType.TYPE_CLASS_TEXT
@@ -110,7 +115,52 @@ class MainActivity : Activity() {
         }
     }
 
-    override fun onStart() { super.onStart(); Rc.listen(listener); refresh() }
+    override fun onStart() {
+        super.onStart(); Rc.listen(listener); refresh()
+        Updater.check(this) { r -> if (!downloading && !isDestroyed) showUpdate(r) }
+    }
+
+    // ---------- atualização ----------
+    private fun updateBanner(): LinearLayout {
+        upd = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; visibility = View.GONE
+            background = Ui.rounded(p.surface, 12, context, p.accent)
+            setPadding(Ui.dp(context, 14), Ui.dp(context, 6), Ui.dp(context, 6), Ui.dp(context, 6))
+        }
+        updText = Ui.label(this, "", 13f, p.text)
+        updBtn = Ui.button(this, p, "Atualizar", primary = true) { onUpdateTap() }
+        upd.addView(updText, LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f))
+        upd.addView(updBtn)
+        return upd
+    }
+
+    private fun showUpdate(r: Updater.Release?) {
+        if (r == null) { upd.visibility = View.GONE; return }
+        updText.text = "Nova versão v${r.version}"
+        updBtn.text = "Atualizar"; updBtn.isEnabled = true; updBtn.alpha = 1f
+        if (upd.visibility != View.VISIBLE) {
+            upd.visibility = View.VISIBLE
+            upd.alpha = 0f; upd.translationY = -Ui.dp(this, 8).toFloat()
+            upd.animate().alpha(1f).translationY(0f).setDuration(220).start()
+        }
+    }
+
+    private fun onUpdateTap() {
+        val r = Updater.found ?: return
+        if (!Updater.canInstall(this)) {
+            updText.text = "Libere \"instalar apps\" e volte aqui"
+            Updater.askInstallPermission(this); return
+        }
+        downloading = true
+        updBtn.isEnabled = false; updBtn.alpha = 0.6f; updBtn.text = "Baixando…"
+        updText.text = "Baixando v${r.version}…"
+        Updater.download(this, r, progress = { pct -> if (pct >= 0) updText.text = "Baixando v${r.version} · $pct%" }) { uri, err ->
+            downloading = false
+            if (isDestroyed) return@download
+            if (uri != null) { showUpdate(r); updText.text = "Pronto. Confirme a instalação"; Updater.install(this, uri) }
+            else { showUpdate(r); updText.text = "Não deu: $err"; updBtn.text = "Tentar de novo" }
+        }
+    }
     override fun onStop() { Rc.unlisten(listener); super.onStop() }
 
     private fun refresh() {
