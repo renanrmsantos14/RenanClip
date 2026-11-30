@@ -31,4 +31,7 @@ sub('package.json', /("version":\s*")[^"]+(")/, `$1${version}$2`);
 sub('desktop/tauri.conf.json', /("version":\s*")[^"]+(")/, `$1${version}$2`);
 sub('desktop/Cargo.toml', /^(version\s*=\s*")[^"]+(")/m, `$1${version}$2`);
 sub('core/Cargo.toml', /^(version\s*=\s*")[^"]+(")/m, `$1${version}$2`);
+// Cargo.lock guarda a versão dos pacotes do workspace; sem isto fica atrás e o
+// próximo `cargo test` o altera sozinho.
+sub('Cargo.lock', /(name = "renanclip-(?:core|desktop)"\nversion = ")[^"]+(")/g, `$1${version}$2`);
 console.log(`v${version} · ${built}`);
