@@ -26,8 +26,11 @@ fn node_with(tag: &str, tweak: impl FnOnce(&mut Config)) -> Node {
     let e = Engine::start(cfg, move |x| ev2.lock().unwrap().push(x)).unwrap();
     Node { e, ev, dir }
 }
+/// Contador do processo: o relógio do Windows tem resolução baixa e dois testes em paralelo
+/// chegavam a cair na mesma pasta (e no mesmo banco).
 fn rand_tag() -> u64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().subsec_nanos() as u64
+    static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 impl Drop for Node {
     fn drop(&mut self) {
