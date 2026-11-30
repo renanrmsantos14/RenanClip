@@ -16,7 +16,7 @@ const el = (tag, props = {}, ...kids) => {
 // Todo conteúdo vindo da área de transferência entra por textContent (nunca innerHTML).
 
 const IMG = (id) => (navigator.userAgent.includes('Windows') ? 'http://rc.localhost/' : 'rc://localhost/') + id;
-const state = { tab: 'historico', kind: 'all', items: [], sel: 0, settings: null, info: null, popup: false, pairing: null };
+const state = { tab: 'historico', kind: 'all', items: [], sel: 0, settings: null, info: null, popup: false, pairing: null, reading: null };
 
 // ───────── utilidades ─────────
 let toastT;
@@ -53,20 +53,23 @@ document.querySelectorAll('nav [role=tab]').forEach((b) => b.addEventListener('c
 
 // ───────── histórico ─────────
 let histSeq = 0, peersSeq = 0; // só a resposta do pedido mais recente vale
-async function loadHistory() {
+async function loadHistory(keepSel = false) {
   const my = ++histSeq;
   let items;
   try {
     items = await invoke('history', { query: $('#q').value.trim(), kind: state.kind });
   } catch (e) { return err(e); }
   if (my !== histSeq) return;
+  // atualização de fundo (cópia nova, imagem lida): a seleção continua no mesmo item
+  const at = keepSel ? items.findIndex((x) => x.id === state.items[state.sel]?.id) : -1;
   state.items = items;
+  if (at >= 0) state.sel = at;
   if (state.sel >= state.items.length) state.sel = Math.max(0, state.items.length - 1);
-  renderList();
+  renderList(keepSel);
 }
 const loadHistoryDebounced = debounce(() => { state.sel = 0; loadHistory(); }, 90);
 
-function renderList() {
+function renderList(background = false) {
   const ul = $('#list');
   ul.replaceChildren();
   const empty = $('#empty');
@@ -74,20 +77,28 @@ function renderList() {
   if (!state.items.length) {
     empty.textContent = $('#q').value ? 'Nada encontrado para essa busca.' : 'Nada copiado ainda. Copie algo em qualquer aparelho pareado e ele aparece aqui.';
   }
+  const q = $('#q').value.trim();
+  const ocrOn = !!(state.info?.ocr && state.settings?.ocr_images);
   state.items.forEach((it, i) => {
     const ico = it.kind === 'image' ? el('div', { class: 'ico' }, el('img', { src: IMG(it.id), alt: '', loading: 'lazy' })) : el('div', { class: 'ico' }, it.kind === 'file' ? 'ARQ' : 'TXT');
     const label = it.kind === 'text' ? (it.text || '') : it.kind === 'file' ? it.name : 'Imagem';
     const meta = [it.pinned ? '📌 fixado' : null, ago(it.ts), it.kind === 'text' ? null : size(it.size), it.origin ? null : null].filter(Boolean).join(' · ');
+    // imagem: o texto lido pelo OCR aparece embaixo, recortado em volta do trecho buscado
+    let ocr = null;
+    if (it.ocr) ocr = el('div', { class: 'ocr', title: 'Texto lido da imagem' }, HL.marked(document, HL.snippet(it.ocr, q, 140)));
+    else if (ocrOn && it.kind === 'image' && it.ocr == null) ocr = it.id === state.reading // '' = lida, sem texto
+      ? el('div', { class: 'ocr pending' }, el('span', { class: 'spin', 'aria-hidden': 'true' }), 'Lendo texto da imagem…')
+      : el('div', { class: 'ocr pending' }, 'Na fila para ler o texto…');
     const li = el('li', { role: 'option', 'aria-selected': String(i === state.sel), tabindex: '-1', class: i === state.sel ? 'sel' : '', 'data-i': i },
       ico,
-      el('div', { class: 'body' }, el('div', { class: 'txt' }, label.slice(0, 400)), el('div', { class: 'meta' }, meta)),
+      el('div', { class: 'body' }, el('div', { class: 'txt' }, HL.marked(document, HL.snippet(label, q, 400))), ocr, el('div', { class: 'meta' }, meta)),
       el('div', { class: 'acts' },
         el('button', { title: it.pinned ? 'Desafixar (Ctrl+P)' : 'Fixar (Ctrl+P)', class: it.pinned ? 'on' : '', 'aria-label': 'Fixar', onclick: (e) => { e.stopPropagation(); pin(it); } }, '📌'),
         el('button', { title: 'Apagar (Del)', 'aria-label': 'Apagar', onclick: (e) => { e.stopPropagation(); del(it); } }, '🗑')));
     li.addEventListener('click', () => { state.sel = i; pick(false); });
     ul.append(li);
   });
-  scrollSel();
+  if (!background) scrollSel(); // atualização de fundo não puxa a lista de volta para a seleção
 }
 function select(i) {
   if (!state.items.length) return;
@@ -228,9 +239,14 @@ T.event.listen('pair-done', ({ payload: p }) => {
   toast(p.ok ? '"' + p.peer_name + '" pareado' : pairError(p.error), 5000);
   loadPeers();
 });
-T.event.listen('history', () => { if (state.tab === 'historico') loadHistory(); });
+T.event.listen('history', () => { if (state.tab === 'historico') loadHistory(true); });
+T.event.listen('ocr', ({ payload }) => { state.reading = payload; if (state.tab === 'historico') renderList(true); }); // imagem em leitura agora
 T.event.listen('peers', () => { loadPeers(); });
-T.event.listen('settings', () => { loadSettings(); });
+T.event.listen('settings', async () => {
+  try { state.info = await invoke('info'); } catch (e) { /* mantém o anterior */ }
+  loadSettings();
+  if (state.tab === 'historico') renderList(true);
+});
 T.event.listen('goto', ({ payload }) => setTab(payload));
 T.event.listen('update-available', ({ payload }) => showUpdate(payload));
 
@@ -255,6 +271,9 @@ const FIELDS = [
     ['retention_days', 'number', 'Guardar histórico por (dias)', 'Itens fixados nunca expiram.', [1, 3650]],
     ['store_cap_mb', 'number', 'Espaço máximo para imagens e arquivos (MB)', '', [10, 10000]],
     ['ignored_apps', 'lines', 'Programas ignorados', 'Um por linha. Cópias vindas deles (ex.: gerenciadores de senha) não são guardadas nem enviadas.'],
+    ['ocr_images', 'check', 'Buscar pelo texto dentro das imagens', () => (state.info?.ocr
+      ? 'Lê o texto dos prints com o Tesseract deste PC, em segundo plano. A imagem não sai do aparelho.'
+      : 'Precisa do Tesseract instalado (Linux: sudo apt install tesseract-ocr tesseract-ocr-por; Windows: instalador do UB Mannheim). A imagem não sai do aparelho.')],
   ]],
 ];
 async function loadSettings() {
@@ -267,7 +286,8 @@ function renderSettings() {
   const f = $('#settings'); f.replaceChildren();
   for (const [title, fields] of FIELDS) {
     const fs = el('fieldset', {}, el('legend', {}, title));
-    for (const [key, type, label, hint, extra] of fields) {
+    for (const [key, type, label, hintOf, extra] of fields) {
+      const hint = typeof hintOf === 'function' ? hintOf() : hintOf;
       let ctl;
       if (type === 'check') {
         ctl = el('label', { class: 'c' }, el('input', { type: 'checkbox', checked: !!s[key], 'data-k': key }), el('span', {}, label, hint ? el('div', { class: 'hint' }, hint) : null));

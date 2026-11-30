@@ -7,6 +7,7 @@ mod autostart;
 mod clip;
 mod host;
 mod lock;
+mod ocr;
 mod ui;
 mod update;
 
@@ -46,7 +47,10 @@ fn data_dir() -> PathBuf {
 fn on_event(e: Event) {
     use serde_json::json;
     match e {
-        Event::History => host::emit("history", serde_json::Value::Null),
+        Event::History => {
+            host::emit("history", serde_json::Value::Null);
+            ocr::wake();
+        }
         Event::Peers => host::emit("peers", serde_json::Value::Null),
         Event::Apply { id, payload } => {
             // pode chegar antes de `Engine::start` devolver o handle
@@ -143,6 +147,7 @@ fn main() {
     ENGINE.set(engine.clone()).ok();
     clip::clean_cache(&cache, engine.settings().retention_days.max(1) as u64);
     clip::watch(engine.clone());
+    ocr::start(engine.clone());
 
     let background = std::env::args().any(|a| a == "--background");
 

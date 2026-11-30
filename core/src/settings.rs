@@ -23,6 +23,8 @@ pub struct Settings {
     pub auto_update: bool,
     /// Procurar aparelhos também pela tailnet do Tailscale (se instalado).
     pub tailscale: bool,
+    /// Ler o texto das imagens (OCR local, sem rede) para a busca encontrar prints.
+    pub ocr_images: bool,
 }
 
 impl Default for Settings {
@@ -42,6 +44,7 @@ impl Default for Settings {
             autostart: true,
             auto_update: true,
             tailscale: true,
+            ocr_images: true,
         }
     }
 }

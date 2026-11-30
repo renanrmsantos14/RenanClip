@@ -38,3 +38,6 @@ Aberta pelo atalho global, a janela fecha ao perder o foco e ao colar; aberta pe
 
 ## Janela em processo filho
 Um webview residente custava ~150 MB e não devolvia RAM ao fechar a janela. O motor fica sem webview e a UI vira processo filho que morre ao fechar; o RPC é JSON por linha no pipe. Custo: ~300 ms para abrir a janela. O seletor (atalho global) usa o mesmo caminho.
+
+## OCR das imagens: Tesseract do sistema, em processo separado
+A busca acha prints pelo texto. O motor chama o `tesseract` instalado (PATH, `Program Files\Tesseract-OCR` ou `RENANCLIP_TESSERACT`) com a imagem pelo stdin, prioridade baixa (`nice 10` / `BELOW_NORMAL`), um núcleo (`OMP_THREAD_LIMIT=1`) e 60 s de limite; a mais nova primeiro, uma por vez. Por quê: zero serviço pago e zero rede, e a RAM do OCR (dezenas de MB) volta ao sistema quando o processo termina, mantendo o motor abaixo da meta de 50 MB. Um OCR embutido (ex.: `ocrs`) somaria ~12 MB de modelos ao binário, rodaria dentro do motor e não lê bem acentos. Custo: depende de instalar o Tesseract; sem ele a busca segue só por texto e nome. O texto lido fica na coluna `items.ocr` só deste aparelho (não viaja no protocolo; cada PC lê o seu) e some junto com o item ao apagar. Falha ou imagem sem texto grava `''` para não repetir.
