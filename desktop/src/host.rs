@@ -3,7 +3,7 @@
 //! fechar: assim a RAM do WebKit volta ao sistema e o motor fica parado em poucos MB.
 //! Conversa por pipe (uma linha JSON por mensagem): filho→motor `{id,cmd,args}`; motor→filho
 //! `{id,ok|err}` (resposta) ou `{ev,data}` (evento).
-use crate::{autostart, clip, eng, update, APP, BUILT, CACHE, VERSION};
+use crate::{autostart, clip, eng, ocr, update, APP, BUILT, CACHE, VERSION};
 use base64::Engine as _;
 use renanclip_core::{Payload, Settings};
 use serde_json::{json, Value};
@@ -151,6 +151,14 @@ fn save_settings(new: Settings) -> Result<Settings, String> {
     if new.autostart != old.autostart {
         let _ = autostart::set(new.autostart);
     }
+    if new.ocr_images != old.ocr_images {
+        if new.ocr_images {
+            ocr::wake();
+        } else {
+            let _ = e.store().clear_ocr();
+            emit("history", Value::Null);
+        }
+    }
     emit("settings", Value::Null);
     match warn {
         Some(w) => Err(w),
@@ -162,7 +170,7 @@ fn save_settings(new: Settings) -> Result<Settings, String> {
 pub fn call(cmd: &str, a: &Value) -> Result<Value, String> {
     let e = eng();
     Ok(match cmd {
-        "info" => json!({ "version": VERSION, "built": BUILT, "id": e.my_id(), "port": e.port(), "os": std::env::consts::OS }),
+        "info" => json!({ "version": VERSION, "built": BUILT, "id": e.my_id(), "port": e.port(), "os": std::env::consts::OS, "ocr": ocr::available() }),
         "history" => {
             let kind = a["kind"].as_str().filter(|k| *k != "all");
             json!(e.history(&s(a, "query"), kind, 300))

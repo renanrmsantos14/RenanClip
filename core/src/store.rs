@@ -22,6 +22,9 @@ pub struct Item {
     pub ts: i64,
     pub pinned: bool,
     pub origin: String,
+    /// Texto lido da imagem pelo OCR local (kind=image), cortado em `PREVIEW_CHARS`.
+    /// `None` = ainda não lido; `Some("")` = lido, sem texto.
+    pub ocr: Option<String>,
 }
 
 pub const PREVIEW_CHARS: usize = 2000;
@@ -121,6 +124,10 @@ impl Store {
             Ok(fold(&ctx.get::<String>(0).unwrap_or_default()))
         })?;
         conn.execute_batch(SCHEMA)?;
+        // coluna do texto das imagens (OCR local), em bancos de antes dela. Só deste aparelho; não viaja no protocolo.
+        if !conn.prepare("SELECT 1 FROM pragma_table_info('items') WHERE name='ocr'")?.exists([])? {
+            conn.execute_batch("ALTER TABLE items ADD COLUMN ocr TEXT")?;
+        }
         Ok(Self { conn: Mutex::new(conn) })
     }
 
@@ -194,19 +201,26 @@ impl Store {
             ts: r.get(6)?,
             pinned: r.get::<_, i64>(7)? != 0,
             origin: r.get(8)?,
+            ocr: r.get(9)?,
         })
     }
 
-    const COLS: &'static str = "id,kind,name,mime,size,substr(text,1,2000),ts,pinned,origin";
+    const COLS: &'static str = "id,kind,name,mime,size,substr(text,1,2000),ts,pinned,origin,substr(ocr,1,2000)";
 
-    /// Fixados primeiro, depois do mais novo para o mais antigo. `query` busca sem acento.
+    /// Fixados primeiro, depois do mais novo para o mais antigo. `query` busca sem acento
+    /// no texto, no nome do arquivo e no texto lido das imagens (OCR).
     pub fn history(&self, query: &str, kind: Option<&str>, limit: usize) -> Result<Vec<Item>> {
         let c = self.c();
         let q = fold(query.trim());
+        // o OCR guarda até 20 mil caracteres: na busca, os 2000 devolvidos começam perto do trecho
+        let cols = Self::COLS.replace(
+            "substr(ocr,1,2000)",
+            "substr(ocr,max(1,instr(fold(coalesce(ocr,'')),?1)-200),2000)",
+        );
         let sql = format!(
-            "SELECT {} FROM items WHERE deleted=0 AND (?1='' OR instr(fold(coalesce(text,'')||' '||name),?1)>0)
+            "SELECT {} FROM items WHERE deleted=0 AND (?1='' OR instr(fold(coalesce(text,'')||' '||name||' '||coalesce(ocr,'')),?1)>0)
              AND (?2='' OR kind=?2) ORDER BY pinned DESC, ts DESC LIMIT ?3",
-            Self::COLS
+            cols
         );
         let mut st = c.prepare_cached(&sql)?;
         let rows = st.query_map(params![q, kind.unwrap_or(""), limit as i64], Self::row)?;
@@ -226,6 +240,30 @@ impl Store {
         self.c().query_row("SELECT data FROM blobs WHERE id=?", [id], |r| r.get(0)).optional().ok().flatten()
     }
 
+    /// Próxima imagem viva ainda sem OCR (a mais nova primeiro: é a que a pessoa procura).
+    pub fn ocr_next(&self) -> Option<String> {
+        self.c()
+            .query_row(
+                "SELECT i.id FROM items i JOIN blobs b ON b.id=i.id WHERE i.kind='image' AND i.deleted=0 AND i.ocr IS NULL ORDER BY i.ts DESC LIMIT 1",
+                [],
+                |r| r.get(0),
+            )
+            .optional()
+            .ok()
+            .flatten()
+    }
+
+    /// Guarda o texto lido. Não grava se o item foi apagado enquanto o OCR rodava.
+    pub fn set_ocr(&self, id: &str, text: &str) -> Result<bool> {
+        Ok(self.c().execute("UPDATE items SET ocr=? WHERE id=? AND deleted=0", params![text, id])? > 0)
+    }
+
+    /// Ajuste desligado: esquece o texto lido de todas as imagens (volta a ler se religar).
+    pub fn clear_ocr(&self) -> Result<()> {
+        self.c().execute("UPDATE items SET ocr=NULL WHERE ocr IS NOT NULL", [])?;
+        Ok(())
+    }
+
     pub fn set_pinned(&self, id: &str, pinned: bool) -> Result<()> {
         self.c().execute("UPDATE items SET pinned=? WHERE id=? AND deleted=0", params![pinned as i64, id])?;
         Ok(())
@@ -237,7 +275,7 @@ impl Store {
         let mut c = self.c();
         let tx = c.transaction()?;
         tx.execute(
-            "UPDATE items SET deleted=1, deleted_at=?, text=NULL, pinned=0, name='', mime='' WHERE id=?",
+            "UPDATE items SET deleted=1, deleted_at=?, text=NULL, ocr=NULL, pinned=0, name='', mime='' WHERE id=?",
             params![now, id],
         )?;
         tx.execute("DELETE FROM blobs WHERE id=?", [id])?;
@@ -445,6 +483,84 @@ mod tests {
         s.purge(30, 7, 1500).unwrap();
         assert!(s.blob(&id).is_none());
         assert!(s.blob(&id2).is_some());
+    }
+
+    fn image(s: &Store, data: &[u8], ts: i64) -> String {
+        let id = content_id("image", "", data);
+        let n = NewItem { kind: "image".into(), name: "".into(), mime: "image/png".into(), text: None, origin: "a".into() };
+        s.upsert(&id, &n, data.len() as i64, ts, Some(data)).unwrap();
+        id
+    }
+
+    #[test]
+    fn ocr_queue_newest_first_and_search_finds_image_text() {
+        let s = Store::open_memory().unwrap();
+        put(&s, "texto qualquer", 1);
+        let old = image(&s, b"img-velha", 2);
+        let new = image(&s, b"img-nova", 3);
+        assert_eq!(s.ocr_next().as_deref(), Some(new.as_str()));
+        assert!(s.set_ocr(&new, "Reunião de Conciliação 14h").unwrap());
+        assert_eq!(s.ocr_next().as_deref(), Some(old.as_str()));
+        assert!(s.set_ocr(&old, "").unwrap()); // lida, sem texto: não volta para a fila
+        assert!(s.ocr_next().is_none());
+        let h = s.history("conciliacao", None, 10).unwrap();
+        assert_eq!(h.len(), 1);
+        assert_eq!(h[0].id, new);
+        assert_eq!(h[0].ocr.as_deref(), Some("Reunião de Conciliação 14h"));
+        assert_eq!(s.history("concilia", Some("image"), 10).unwrap().len(), 1);
+        assert_eq!(s.history("concilia", Some("text"), 10).unwrap().len(), 0);
+        assert_eq!(s.history("", None, 10).unwrap().iter().find(|i| i.id == old).unwrap().ocr.as_deref(), Some(""));
+        // ajuste desligado: o texto some da busca e as imagens voltam para a fila
+        s.clear_ocr().unwrap();
+        assert!(s.history("conciliacao", None, 10).unwrap().is_empty());
+        assert_eq!(s.ocr_next().as_deref(), Some(new.as_str()));
+    }
+
+    #[test]
+    fn long_ocr_text_returns_the_part_around_the_match() {
+        let s = Store::open_memory().unwrap();
+        let id = image(&s, b"doc", 1);
+        s.set_ocr(&id, &format!("{} boleto vencido {}", "x ".repeat(3000), "y ".repeat(3000))).unwrap();
+        let h = s.history("boleto", None, 10).unwrap();
+        assert!(h[0].ocr.as_deref().unwrap().contains("boleto vencido"));
+        assert!(s.history("", None, 10).unwrap()[0].ocr.as_deref().unwrap().starts_with("x x"));
+    }
+
+    #[test]
+    fn ocr_text_is_erased_with_the_item_and_not_written_after_delete() {
+        let s = Store::open_memory().unwrap();
+        let id = image(&s, b"print", 10);
+        s.set_ocr(&id, "cpf 123").unwrap();
+        s.delete(&id, 20).unwrap();
+        let left: Option<String> = s.c().query_row("SELECT ocr FROM items WHERE id=?", [&id], |r| r.get(0)).unwrap();
+        assert!(left.is_none());
+        assert!(!s.set_ocr(&id, "tarde demais").unwrap()); // OCR que terminou depois da exclusão
+        assert!(s.ocr_next().is_none());
+        assert_eq!(s.history("cpf", None, 10).unwrap().len(), 0);
+        // copiada de novo: volta para a fila
+        image(&s, b"print", 30);
+        assert_eq!(s.ocr_next().as_deref(), Some(id.as_str()));
+    }
+
+    #[test]
+    fn old_database_gains_ocr_column() {
+        let dir = std::env::temp_dir().join(format!("rc-ocr-mig-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let path = dir.join("h.db");
+        let _ = std::fs::remove_file(&path);
+        {
+            let c = Connection::open(&path).unwrap();
+            c.execute_batch(SCHEMA).unwrap(); // esquema da v0.0.6, sem a coluna
+            c.execute("INSERT INTO items(id,kind,ts) VALUES('x','image',1)", []).unwrap();
+            c.execute("INSERT INTO blobs(id,data) VALUES('x',x'00')", []).unwrap();
+        }
+        let s = Store::open(&path).unwrap();
+        assert_eq!(s.ocr_next().as_deref(), Some("x"));
+        drop(s);
+        let s = Store::open(&path).unwrap(); // abrir de novo não tenta recriar a coluna
+        assert!(s.set_ocr("x", "ok").unwrap());
+        drop(s);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

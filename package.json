@@ -7,6 +7,7 @@
   "scripts": {
     "dev": "cargo run -p renanclip-desktop",
     "test": "cargo test -p renanclip-core",
+    "test:ui": "node --test desktop/tests/hl.test.cjs",
     "version": "node scripts/bump-version.mjs --check",
     "bump": "node scripts/bump-version.mjs",
     "build": "node scripts/bump-version.mjs && cargo build --release -p renanclip-desktop"
