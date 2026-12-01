@@ -16,7 +16,7 @@ use std::path::PathBuf;
 use std::sync::OnceLock;
 use std::time::Duration;
 use tauri::menu::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem};
-use tauri::tray::TrayIconBuilder;
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{AppHandle, RunEvent};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 
@@ -168,6 +168,12 @@ fn main() {
                 .icon(icon)
                 .tooltip(format!("RenanClip {VERSION}"))
                 .menu(&menu)
+                .show_menu_on_left_click(false) // clique esquerdo abre o app; o direito, o menu
+                .on_tray_icon_event(|_, ev| {
+                    if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = ev {
+                        host::open("historico", false);
+                    }
+                })
                 .on_menu_event(move |app, ev| match ev.id().as_ref() {
                     "abrir" => host::open("historico", false),
                     "pausa" => {
