@@ -33,6 +33,9 @@ pub fn eng() -> &'static Engine {
     ENGINE.get().expect("motor não iniciado")
 }
 
+/// Arquivo que uma segunda instância cria para pedir a janela à que já está rodando.
+const OPEN_REQUEST: &str = "abrir.pedido";
+
 fn data_dir() -> PathBuf {
     if let Ok(d) = std::env::var("RENANCLIP_DATA_DIR") {
         return PathBuf::from(d);
@@ -118,6 +121,10 @@ fn main() {
     let dir = data_dir();
     let _ = std::fs::create_dir_all(&dir);
     if !lock::acquire(&dir) {
+        // já está rodando (muitas vezes só na bandeja): pede à instância viva que mostre a janela
+        if !std::env::args().any(|a| a == "--background") {
+            let _ = std::fs::write(dir.join(OPEN_REQUEST), b"");
+        }
         eprintln!("renanclip: já está rodando");
         return;
     }
@@ -200,6 +207,15 @@ fn main() {
             if !background {
                 host::open("historico", false);
             }
+            // abrir o app de novo (atalho, menu Iniciar) com ele já rodando: mostra a janela
+            let req = data_dir().join(OPEN_REQUEST);
+            let _ = std::fs::remove_file(&req);
+            std::thread::spawn(move || loop {
+                std::thread::sleep(Duration::from_millis(500));
+                if std::fs::remove_file(&req).is_ok() {
+                    host::open("historico", false);
+                }
+            });
             // verifica atualização ao iniciar (após 20 s) e a cada 6 h
             std::thread::spawn(move || {
                 std::thread::sleep(Duration::from_secs(20));
