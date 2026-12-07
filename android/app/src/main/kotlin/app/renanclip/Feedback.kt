@@ -131,7 +131,7 @@ internal class FeedbackCard(private val a: Activity) {
     private val icon = StatusView(a, pal)
     private val title = Ui.label(a, "Enviando…", 15f, pal.text, true)
     private val sub = Ui.label(a, "Para os seus aparelhos", 12f, pal.sub)
-    private var shownAt = 0L
+    private companion object { const val SENT_MS = 450L; const val READ_MS = 2800L }
     private var closing = false
     private val closeNow = Runnable { close() }
 
@@ -159,14 +159,12 @@ internal class FeedbackCard(private val a: Activity) {
         card.translationY = Ui.dp(a, 28).toFloat()
         card.animate().alpha(1f).translationY(0f).setDuration(240).setInterpolator(DecelerateInterpolator(1.6f)).start()
         icon.loading()
-        shownAt = System.currentTimeMillis()
     }
 
-    /** Pode ser chamado de qualquer thread. Garante ao menos ~400 ms de "Enviando…" para a transição ser vista. */
+    /** Pode ser chamado de qualquer thread. Mostra o resultado assim que ele existe (antes esperava 400 ms de "Enviando…"). */
     fun finish(r: SendResult) {
         if (gone()) { Rc.toast(a, "${r.title}. ${r.sub}"); return }
-        val wait = (400 - (System.currentTimeMillis() - shownAt)).coerceAtLeast(0)
-        root.postDelayed({ show(r) }, wait)
+        root.post { show(r) }
     }
 
     private fun show(r: SendResult) {
@@ -174,7 +172,8 @@ internal class FeedbackCard(private val a: Activity) {
         icon.done(r.outcome)
         swap(title, r.title); swap(sub, r.sub)
         card.contentDescription = "${r.title}. ${r.sub}"
-        root.postDelayed(closeNow, if (r.outcome == Outcome.SENT) 1500L else 2800L)
+        // enviado: só o tempo do ✓ (o cartão inteiro ficava 2,1 s); salvo ou erro: tempo para ler
+        root.postDelayed(closeNow, if (r.outcome == Outcome.SENT) SENT_MS else READ_MS)
     }
 
     /** Cartão já fechado (toque, Voltar): o resultado ainda precisa chegar, então vira toast. */
@@ -188,7 +187,7 @@ internal class FeedbackCard(private val a: Activity) {
         if (closing) return
         closing = true
         root.removeCallbacks(closeNow)
-        card.animate().alpha(0f).translationY(Ui.dp(a, 20).toFloat()).setDuration(190).setInterpolator(AccelerateInterpolator())
+        card.animate().alpha(0f).translationY(Ui.dp(a, 20).toFloat()).setDuration(150).setInterpolator(AccelerateInterpolator())
             .setListener(object : AnimatorListenerAdapter() {
                 override fun onAnimationEnd(an: Animator) { if (!a.isFinishing) a.finish() }
             }).start()
