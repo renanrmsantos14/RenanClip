@@ -374,7 +374,10 @@ impl Engine {
     }
 
     pub fn nearby(&self) -> Vec<NearbyView> {
-        let paired: HashSet<String> = self.0.store.peers().into_iter().map(|p| p.id).collect();
+        let peers = self.0.store.peers();
+        // aparelho já pareado não reaparece em "Por perto" só por estar na tailnet
+        let paired_ips: HashSet<std::net::IpAddr> = peers.iter().filter_map(|p| p.addr.parse::<SocketAddr>().ok()).map(|a| a.ip()).collect();
+        let paired: HashSet<String> = peers.into_iter().map(|p| p.id).collect();
         let mut v: Vec<_> = self
             .0
             .nearby
@@ -385,7 +388,7 @@ impl Engine {
             .collect();
         let lan_ips: HashSet<_> = self.0.nearby.lock().unwrap().values().flat_map(|n| n.addrs.iter().map(|a| a.ip())).collect();
         for t in self.0.tail_nodes.lock().unwrap().iter().filter(|t| t.online) {
-            if let Some(ip) = t.best_ip().filter(|ip| !lan_ips.contains(ip)) {
+            if let Some(ip) = t.best_ip().filter(|ip| !lan_ips.contains(ip) && !paired_ips.contains(ip)) {
                 v.push(NearbyView { id: String::new(), name: t.name.clone(), addr: SocketAddr::new(ip, self.0.tailnet_port).to_string(), paired: false, via: "tailnet".into() });
             }
         }

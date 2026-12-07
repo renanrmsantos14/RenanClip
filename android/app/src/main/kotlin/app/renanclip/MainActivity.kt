@@ -118,6 +118,24 @@ class MainActivity : Activity() {
     override fun onStart() {
         super.onStart(); Rc.listen(listener); refresh()
         Updater.check(this) { r -> if (!downloading && !isDestroyed) showUpdate(r) }
+        offerTile()
+    }
+
+    /**
+     * Copiar no Android não envia nada (o sistema bloqueia ler o clipboard em segundo plano):
+     * o envio é pelo bloco da barra rápida. Com um aparelho pareado, pede uma vez para adicioná-lo.
+     */
+    private fun offerTile() {
+        if (Build.VERSION.SDK_INT < 33) return
+        val prefs = getSharedPreferences("ui", Context.MODE_PRIVATE)
+        if (prefs.getBoolean("tile_offered", false) || Rc.ensure(this).peers().isEmpty()) return
+        prefs.edit().putBoolean("tile_offered", true).apply()
+        getSystemService(android.app.StatusBarManager::class.java)?.requestAddTileService(
+            android.content.ComponentName(this, SendTileService::class.java),
+            getString(R.string.tile_label),
+            android.graphics.drawable.Icon.createWithResource(this, R.drawable.ic_tile),
+            mainExecutor,
+        ) {}
     }
 
     // ---------- atualização ----------
