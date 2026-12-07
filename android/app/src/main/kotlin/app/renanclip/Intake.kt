@@ -45,7 +45,13 @@ object Intake {
                 // foto da câmera vira PNG ~3x maior que o JPEG (12 MP: 5,5 MB -> 15 MB). O limite do outro
                 // aparelho pode ser menor que o deste (padrão 10 MB) e ele descarta sem avisar; então PNG só
                 // até PNG_MAX, senão (ou se não decodificar) vai o arquivo original
-                val bmp = try { BitmapFactory.decodeByteArray(bytes, 0, bytes.size) } catch (e: OutOfMemoryError) { null }
+                // PNG de foto fica perto de 1/3 dos pixels crus (4 bytes cada): se a estimativa já passa do
+                // teto, nem decodifica nem comprime (isso levava segundos numa foto de 12 MP)
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+                val estPng = bounds.outWidth.toLong() * bounds.outHeight * 4 / 3
+                val bmp = if (estPng > minOf(capBytes, PNG_MAX)) null
+                    else try { BitmapFactory.decodeByteArray(bytes, 0, bytes.size) } catch (e: OutOfMemoryError) { null }
                 if (bmp == null) Result(LocalCopy.file(name, mime, bytes)) else {
                     val o = ByteArrayOutputStream()
                     bmp.compress(Bitmap.CompressFormat.PNG, 100, o)
