@@ -30,6 +30,15 @@ jobs:
           sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev libxdo-dev libx11-dev libxtst-dev libxfixes-dev librsvg2-dev
       - run: cargo test -p renanclip-desktop
 
+  # O código #[cfg(windows)] (área de transferência, colar) não compila no Linux; sem isto só o release o pegava.
+  desktop-windows:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo check -p renanclip-desktop
+
   android:
     runs-on: ubuntu-24.04
     steps:

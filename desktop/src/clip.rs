@@ -270,11 +270,14 @@ mod sys {
 mod sys {
     use super::*;
     use std::time::Duration;
-    use windows_sys::Win32::Foundation::{CloseHandle, HWND};
-    use windows_sys::Win32::System::DataExchange::{GetClipboardOwner, GetClipboardSequenceNumber, GetClipboardFormatNameW, IsClipboardFormatAvailable, OpenClipboard, CloseClipboard, EnumClipboardFormats, RegisterClipboardFormatW};
+    use std::cell::RefCell;
+    use std::sync::mpsc::{channel, RecvTimeoutError, Sender};
+    use windows_sys::Win32::Foundation::{CloseHandle, HWND, LPARAM, LRESULT, WPARAM};
+    use windows_sys::Win32::System::DataExchange::{AddClipboardFormatListener, GetClipboardOwner, GetClipboardSequenceNumber, GetClipboardFormatNameW, IsClipboardFormatAvailable, OpenClipboard, CloseClipboard, EnumClipboardFormats, RegisterClipboardFormatW};
+    use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows_sys::Win32::System::Threading::{OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION};
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYEVENTF_KEYUP, VK_CONTROL};
-    use windows_sys::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW, GetWindowThreadProcessId, RegisterClassW, HWND_MESSAGE, MSG, WM_CLIPBOARDUPDATE, WNDCLASSW};
 
     const CF_HDROP: u32 = 15;
     const CF_DIB: u32 = 8;
@@ -342,17 +345,71 @@ mod sys {
         v
     }
 
+    /// Com o aviso do Windows a conferência periódica é só uma rede de segurança; sem ele, volta a 350 ms.
+    const SAFETY_POLL: Duration = Duration::from_millis(1000);
+    const FALLBACK_POLL: Duration = Duration::from_millis(350);
+    /// Pausa curta para o app que copiou terminar de pôr todos os formatos (antes, 80 ms após uma leitura a cada 350 ms).
+    const SETTLE: Duration = Duration::from_millis(25);
+
+    thread_local! {
+        static NOTIFY: RefCell<Option<Sender<()>>> = const { RefCell::new(None) };
+    }
+
+    unsafe extern "system" fn listener_proc(h: HWND, msg: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+        if msg == WM_CLIPBOARDUPDATE {
+            NOTIFY.with(|n| {
+                if let Some(tx) = &*n.borrow() {
+                    let _ = tx.send(());
+                }
+            });
+            return 0;
+        }
+        DefWindowProcW(h, msg, w, l)
+    }
+
+    /// Janela só de mensagens que recebe WM_CLIPBOARDUPDATE na hora da cópia. Se falhar, `tx` cai e o
+    /// observador volta à leitura periódica.
+    fn listen(tx: Sender<()>) {
+        let _ = std::thread::Builder::new().name("clip-listen".into()).spawn(move || unsafe {
+            NOTIFY.with(|n| *n.borrow_mut() = Some(tx));
+            let class = wide("RenanClipClipboardListener");
+            let inst = GetModuleHandleW(std::ptr::null());
+            let mut wc: WNDCLASSW = std::mem::zeroed();
+            wc.lpfnWndProc = Some(listener_proc);
+            wc.hInstance = inst;
+            wc.lpszClassName = class.as_ptr();
+            RegisterClassW(&wc);
+            let hwnd = CreateWindowExW(0, class.as_ptr(), std::ptr::null(), 0, 0, 0, 0, 0, HWND_MESSAGE, std::ptr::null_mut(), inst, std::ptr::null());
+            if hwnd.is_null() || AddClipboardFormatListener(hwnd) == 0 {
+                NOTIFY.with(|n| *n.borrow_mut() = None);
+                return;
+            }
+            let mut m: MSG = std::mem::zeroed();
+            while GetMessageW(&mut m, std::ptr::null_mut(), 0, 0) > 0 {
+                DispatchMessageW(&m);
+            }
+            NOTIFY.with(|n| *n.borrow_mut() = None);
+        });
+    }
+
     pub fn watch(engine: Engine) {
+        let (tx, rx) = channel::<()>();
+        listen(tx);
         let _ = std::thread::Builder::new().name("clip-watch".into()).spawn(move || {
             let mut last = unsafe { GetClipboardSequenceNumber() };
+            let mut wait = SAFETY_POLL;
             loop {
-                std::thread::sleep(Duration::from_millis(350));
+                if let Err(RecvTimeoutError::Disconnected) = rx.recv_timeout(wait) {
+                    wait = FALLBACK_POLL; // sem aviso do Windows: só a leitura periódica
+                    std::thread::sleep(wait);
+                }
                 let now = unsafe { GetClipboardSequenceNumber() };
                 if now == last {
                     continue;
                 }
-                last = now;
-                std::thread::sleep(Duration::from_millis(80));
+                std::thread::sleep(SETTLE);
+                while rx.try_recv().is_ok() {} // avisos da mesma cópia (vários formatos) contam uma vez
+                last = unsafe { GetClipboardSequenceNumber() };
                 let kind = if has_files() { Kind::Files } else if has_bitmap() { Kind::Image } else { Kind::Text };
                 handle_change(&engine, kind, owner_exe(), sensitive());
             }
