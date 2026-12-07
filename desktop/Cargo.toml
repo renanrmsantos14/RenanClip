@@ -1,6 +1,6 @@
 [package]
 name = "renanclip-desktop"
-version = "0.0.9"
+version = "0.0.10"
 edition = "2021"
 description = "RenanClip para PC (Tauri 2)"
 build = "build.rs"
