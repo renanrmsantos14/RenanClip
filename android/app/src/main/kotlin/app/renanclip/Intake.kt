@@ -42,15 +42,16 @@ object Intake {
         return when {
             mime == "image/png" -> Result(LocalCopy.image(bytes))
             mime.startsWith("image/") -> {
-                // foto da câmera vira PNG ~3x maior que o JPEG (12 MP: 5,5 MB -> 15 MB) e passa do limite;
-                // nesse caso (ou se não decodificar) vai o arquivo original, que já coube no limite
+                // foto da câmera vira PNG ~3x maior que o JPEG (12 MP: 5,5 MB -> 15 MB). O limite do outro
+                // aparelho pode ser menor que o deste (padrão 10 MB) e ele descarta sem avisar; então PNG só
+                // até PNG_MAX, senão (ou se não decodificar) vai o arquivo original
                 val bmp = try { BitmapFactory.decodeByteArray(bytes, 0, bytes.size) } catch (e: OutOfMemoryError) { null }
                 if (bmp == null) Result(LocalCopy.file(name, mime, bytes)) else {
                     val o = ByteArrayOutputStream()
                     bmp.compress(Bitmap.CompressFormat.PNG, 100, o)
                     bmp.recycle()
                     val png = o.toByteArray()
-                    if (png.size > capBytes) Result(LocalCopy.file(name, mime, bytes)) else Result(LocalCopy.image(png))
+                    if (png.size > minOf(capBytes, PNG_MAX)) Result(LocalCopy.file(name, mime, bytes)) else Result(LocalCopy.image(png))
                 }
             }
             mime.startsWith("text/") && bytes.size <= 1 shl 20 && name.substringAfterLast('.', "") in setOf("", "txt") ->
@@ -58,6 +59,9 @@ object Intake {
             else -> Result(LocalCopy.file(name, mime, bytes))
         }
     }
+
+    /** Maior PNG convertido: cabe no limite padrão (10 MB) de qualquer aparelho. */
+    private const val PNG_MAX = 8 * 1024 * 1024
 
     /** Lê até `cap` bytes; null se passar do limite. */
     private fun readCapped(i: java.io.InputStream, cap: Int): ByteArray? {
