@@ -252,7 +252,9 @@ fn tailnet_acha_o_par_quando_a_lan_falha_e_cifra_continua_propria() {
     let b2 = Engine::start(cfg, |_| {}).unwrap();
     let nodes = a.e.tailnet();
     assert_eq!(nodes.len(), 2);
-    assert!(a.e.nearby().iter().any(|n| n.via == "tailnet" && n.addr == format!("127.0.0.1:{port}")), "nó online aparece; o offline não");
+    assert!(nodes.iter().any(|n| n.online && n.name == "pc-b"), "nó online é lido da tailnet");
+    // b já está pareado (mesmo IP): não reaparece em "Por perto"
+    assert!(!a.e.nearby().iter().any(|n| n.via == "tailnet" && n.addr == format!("127.0.0.1:{port}")), "pareado não aparece em Por perto");
     assert!(!a.e.nearby().iter().any(|n| n.addr.starts_with("127.0.0.9")));
     wait(|| a.e.online_count() == 1, "conectou pela tailnet");
     a.e.local_copy(LocalCopy::text("via tailnet")).unwrap();
