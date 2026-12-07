@@ -59,12 +59,12 @@ internal class StatusView(ctx: Context, private val pal: Pal) : View(ctx) {
     fun done(o: Outcome) {
         endSpin = spin; outcome = o; spinner.cancel()
         ValueAnimator.ofFloat(0f, 1f).apply {
-            duration = 560; interpolator = LinearInterpolator()
+            duration = 360; interpolator = LinearInterpolator()
             addUpdateListener { p = it.animatedValue as Float; invalidate() }
             start()
         }
         scaleX = 0.82f; scaleY = 0.82f
-        animate().scaleX(1f).scaleY(1f).setDuration(420).setInterpolator(OvershootInterpolator(2.4f)).start()
+        animate().scaleX(1f).scaleY(1f).setDuration(300).setInterpolator(OvershootInterpolator(2.4f)).start()
         if (o == Outcome.ERROR) ObjectAnimator.ofFloat(this, TRANSLATION_X, 0f, -9f, 9f, -6f, 6f, -2f, 0f).setDuration(340).start()
         if (Build.VERSION.SDK_INT >= 30) performHapticFeedback(if (o == Outcome.ERROR) HapticFeedbackConstants.REJECT else HapticFeedbackConstants.CONFIRM)
         else performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
@@ -131,7 +131,7 @@ internal class FeedbackCard(private val a: Activity) {
     private val icon = StatusView(a, pal)
     private val title = Ui.label(a, "Enviando…", 15f, pal.text, true)
     private val sub = Ui.label(a, "Para os seus aparelhos", 12f, pal.sub)
-    private companion object { const val SENT_MS = 450L; const val READ_MS = 2800L }
+    private companion object { const val SENT_MS = 360L; const val READ_MS = 2800L }
     private var closing = false
     private val closeNow = Runnable { close() }
 
